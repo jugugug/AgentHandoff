@@ -1,0 +1,44 @@
+# Operating systems and editors
+.DS_Store
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Python environments, caches, and test reports
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+secrets/
+.secrets/
+credentials.json
+*.pem
+*.key
+.codex/
+
+# Exported conversations and scratch/test artifacts
+/outputs/
+/work/
+/tmp/
+/temp/
+*.source.json
+*.log
+*.tmp
+*.bak
