@@ -1,4 +1,4 @@
 interface:
   display_name: "AgentHandoff"
-  short_description: "Export Codex conversations as lossless context skills"
-  default_prompt: "Use $agent-handoff to export this Codex conversation as an AgentHandoff skill."
+  short_description: "Export conversation text as portable handoff skills"
+  default_prompt: "Use $agent-handoff to export this conversation as an AgentHandoff skill."
