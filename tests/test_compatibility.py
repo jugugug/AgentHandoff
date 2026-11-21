@@ -60,9 +60,9 @@ class CompatibilityTests(unittest.TestCase):
             sample.write_text(json.dumps({"info": info, "messages": [msg]}), encoding="utf8")
             subprocess.run([exe, "import", sample], cwd=d, env=env, check=True, capture_output=True, timeout=60)
             sample.write_bytes(subprocess.check_output([exe, "export", sid], cwd=d, env=env, timeout=60))
-            for flag, source in (("--file", sample), ("--database", next(d.rglob("opencode.db")))):
+            for flag, source in (("--file", sample), ("--database", next(d.rglob("opencode.db"))), ("--cli", exe)):
                 captured = run(SCRIPTS / "export_opencode.py", "capture", "--session-id", sid, flag, source,
-                               "--output-dir", d, "--work-dir", d)
+                               "--output-dir", d, "--work-dir", d, env=env)
                 snapshot = json.loads(Path(captured["snapshot"]).read_bytes())
                 self.assertEqual(snapshot["turns"][0]["messages"][0]["parts"], [{"text": text, "position": 1}])
                 meta = d / "meta.json"
