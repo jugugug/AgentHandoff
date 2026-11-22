@@ -1,6 +1,6 @@
 ---
 name: agent-handoff
-description: Export a selected Codex, Claude Code, OpenCode or Gemini CLI conversation as a portable continuation skill with a summary, index and verified original role text.
+description: Export a selected Codex, Claude Code, OpenCode, Gemini CLI, Kimi Code, MiMo Code or DeepSeek Harness conversation as a portable continuation skill with a summary, index and verified original role text.
 ---
 
 # AgentHandoff
@@ -13,6 +13,9 @@ Read just the matching capture guide. Paths in commands are relative to this ins
 - [Claude Code](harnesses/claude-code.md) uses the host-substituted current session ID `${CLAUDE_SESSION_ID}` and source project directory.
 - [OpenCode](harnesses/opencode.md) uses the exact session ID with the local CLI, or imports an explicitly selected export.
 - [Gemini CLI](harnesses/gemini-cli.md) reads the main recording by exact session ID or explicit JSONL path, or imports an official JSON export.
+- [Kimi Code](harnesses/kimi-code.md) reads the current main-agent wire using the trusted session ID.
+- [MiMo Code](harnesses/mimo-code.md) reads Xiaomi's standalone database using the exact session ID.
+- [DeepSeek Harness](harnesses/deepseek-harness.md) reads a root session's v4 JSONL or Zstd event log.
 
 Honor the user's destination. Otherwise use `outputs/` and `work/agent-handoff/` in the current workspace. Keep the unredacted snapshot local. Successful capture prints the snapshot path and a pending skill directory.
 
