@@ -131,6 +131,12 @@ def verify(skill_dir, snapshot_path=None):
     expected = {"conversation/" + Path(t["file"]).name for t in manifest["turns"]}
     require(set(links) == expected, "Index must link to every Conversation file and no unknown target.")
     require(all((index_path.parent / link).is_file() for link in links), "Index target does not exist.")
+    prd_entry = "\nRead [PRD.md](PRD.md) first." in skill.partition("\n## Summary\n")[0]
+    if (prd_entry or any((root / rel).exists() for rel in
+            ("PRD.md", "references/prd.json", "references/prd.sha256"))):
+        require(prd_entry, "Missing PRD entrypoint in generated Skill.")
+        from prd_format import verify_files
+        result.update(verify_files(root, manifest))
     result.update({"complete": True, "skillDir": str(root), "entrypoint": str(skill_path),
                    "index": str(index_path), "conversationFiles": [t["file"] for t in manifest["turns"]]})
     return result

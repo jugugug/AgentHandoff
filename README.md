@@ -77,3 +77,5 @@ Set `AGENTHANDOFF_TEST_KIMI_JS` to Kimi's installed `dist/main.mjs`, `AGENTHANDO
 ## Structured PRD Export
 
 Ask “使用 AgentHandoff，把当前关于 XX 功能的讨论整理成 PRD。” The host agent resolves decisions for the selected topic using frozen conversations. The exporter writes a separate Draft with six sections, source-linked requirements and acceptance criteria. Review and explicitly approve a particular draft to export an Approved copy. Ordinary context handoff uses its existing workflow. [Instructions, extraction format and CLI](agent-handoff/prd-export.md)
+
+PRD format 2 anchors each decision to exact quoted UTF-8 bytes in a conversation message part. Recheck a delivered package with `python -X utf8 scripts/export_prd.py verify --skill-dir "<folder>"`; include `--snapshot "<source.json>"` for frozen-source comparison. Structural verification and human review status are reported separately.
