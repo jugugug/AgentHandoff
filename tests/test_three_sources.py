@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -64,7 +65,7 @@ def dsh_session(path, sid, rounds):
     return events
 
 
-def mimo_db(path, rounds):
+def mimo_db(path, rounds, version="0.1.17"):
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path)
     db.executescript("""
@@ -76,6 +77,7 @@ def mimo_db(path, rounds):
         CREATE INDEX parts ON part(message_id,id);
         INSERT INTO session VALUES ('ses_target','0.1.17',NULL,NULL,NULL,'m3'),('ses_other','0.1.17',NULL,NULL,NULL,NULL);
     """)
+    db.execute("UPDATE session SET version=? WHERE id='ses_target'", (version,))
     for i in range(rounds):
         for j, (role, parts) in enumerate([
             ("user", [block()]), ("assistant", [{"type": "tool", "text": "private"}]),
@@ -143,6 +145,31 @@ class Formats(unittest.TestCase):
         db.close()
         with self.assertRaises(KeyError):
             mimo.project(path, "ses_target")
+
+    def test_mimo_desktop(self):
+        path = self.root / "mimocode.db"
+        version = "desktop-75e1ed0"
+        mimo_db(path, 2, version)
+        original = path.read_bytes()
+        pipeline(self.root, self.env, "mimo", ["--session-id", "ses_target", "--database", path], self.expected)
+        source, = self.root.glob("*.source.json")
+        manifest, = self.root.glob("*/references/integrity.json")
+        self.assertEqual(json.loads(source.read_bytes())["server"], version)
+        self.assertEqual(json.loads(manifest.read_bytes())["server"], version)
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_mimo_reject_versions(self):
+        for version in ("9.9.9", "desktop-invalid", "desktop-", "unknown", "desktop-123abc", "desktop-" + "a" * 41):
+            with self.subTest(version=version):
+                path = self.root / version / "mimocode.db"
+                mimo_db(path, 1, version)
+                dest = path.parent / "out"
+                result = subprocess.run([sys.executable, SCRIPTS / "export_mimo.py", "capture",
+                                         "--session-id", "ses_target", "--database", path,
+                                         "--output-dir", dest, "--work-dir", dest], capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"Unsupported MiMo session version.", result.stderr)
+                self.assertFalse(dest.exists())
 
     def test_dsh(self):
         path = self.root / "sessions/project" / SID / "session.v4.jsonl"

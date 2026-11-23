@@ -32,7 +32,8 @@ def project(path, sid):
                          "FROM session WHERE id=?", (sid,)).fetchone()
         require(row, "MiMo session not found in the selected database.")
         version, parent, inherited, revert, _ = row
-        require(re.fullmatch(r"0\.1\.\d+(?:[-+].*)?", version), "Unsupported MiMo 0.1.x session version.")
+        require(re.fullmatch(r"(?:0\.1\.\d+(?:[-+].*)?|desktop-[0-9a-fA-F]{7,40})", version),
+                "Unsupported MiMo session version.")
         require(not any((parent, inherited, revert)), "Inherited or reverted MiMo history is unsupported.")
         count = 0
         for count, (mid, raw) in enumerate(db.execute(
