@@ -124,6 +124,61 @@ class Formats(unittest.TestCase):
         with self.assertRaises(ExportError):
             kimi.project(folder, SID + "wrong")
 
+    def test_kimi_turn_replay(self):
+        folder, wire = kimi_session(self.root, SID, 0)
+        header = wire.read_bytes()
+
+        def turn(tid, answer):
+            mid = f"p{tid}"
+            return [{"type": "turn.prompt", "turnId": tid, "trigger": "normal", "promptId": mid},
+                    {"type": "context.append_message", "message": {"id": mid, "role": "user",
+                     "origin": {"kind": "user"}, "content": [block("repeat")]}},
+                    loop("step.begin", uuid="tool"), loop("tool.call", stepUuid="tool"),
+                    loop("step.end", uuid="tool"), loop("tool.result", result={"output": "private"}),
+                    loop("step.begin", uuid=mid), loop("content.part", stepUuid=mid, part=block(answer)),
+                    loop("step.end", uuid=mid), {"type": "turn.ended", "turnId": tid}]
+
+        undo = {"type": "context.undo", "count": 2}
+        notice = {"type": "context.undone"}
+        keep = turn(0, "keep")
+        base = keep + turn(1, "old") + turn(2, "older")
+        switch = {"type": "agent.switched", "reason": "undo", "agentId": "main", "branch": "b1",
+                  "base": {"branch": "main", "line": len(keep) + 1}, "turns": 2, "legacyUndoLine": len(base) + 3}
+        active = turn(5, "partial")[:-2]
+        for edge in ([], [switch]):
+            for tail in ([], active, active[:2], active[:6]):
+                events = base + edge + [undo, notice] + turn(3, "discard") + [
+                    dict(undo, count=1), notice] + turn(4, "new") + tail
+                original = header + lines(events)
+                wire.write_bytes(original)
+                pipeline(self.root, self.env, "kimi", ["--home", self.root, "--session-id", SID],
+                         [("user", ["repeat"]), ("assistant", ["keep"]), ("user", ["repeat"]), ("assistant", ["new"])])
+                result = kimi.project(folder, SID)
+                self.assertEqual(result["excluded"]["undoneVisibleMessages"], 6)
+                self.assertEqual(result["excluded"].get("activeTurnWireLines", 0), len(tail))
+                self.assertEqual(result["sourceTurnCount"], len(events) + 1)
+                self.assertEqual(wire.read_bytes(), original)
+        # Appending the real end changes the next capture, never the prior frozen bytes.
+        original = header + lines(keep + active)
+        wire.write_bytes(original)
+        prefix = kimi.project(folder, SID)
+        with wire.open("ab") as stream:
+            stream.write(lines(turn(5, "partial")[-2:]))
+        self.assertEqual(len(prefix["turns"]), 2)
+        self.assertEqual(len(kimi.project(folder, SID)["turns"]), 4)
+        wire.write_bytes(header + lines(keep + [{"type": "context.apply_compaction"}] +
+                                       turn(1, "discard") + [dict(undo, count=1)]))
+        self.assertEqual(len(kimi.project(folder, SID)["turns"]), 2)
+        for tail in ([notice], [dict(undo, count=4)], [switch], [switch, undo],
+                     [undo, dict(notice, turns=1)], [{"type": "context.apply_compaction"}, undo],
+                     active + turn(5, "overlap"), active + [{"type": "context.clear"}]):
+            wire.write_bytes(header + lines(base + tail))
+            with self.assertRaises(ExportError):
+                kimi.project(folder, SID)
+        wire.write_bytes(header + lines(base + active) + b"{")
+        with self.assertRaises(ExportError):
+            kimi.project(folder, SID)
+
     def test_mimo(self):
         path = self.root / "data/mimocode.db"
         mimo_db(path, 2)

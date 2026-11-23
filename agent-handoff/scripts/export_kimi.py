@@ -23,6 +23,15 @@ def project(directory, sid):
     require(header["type"] == "metadata" and header["protocol_version"] == "1.5",
             "Expected Kimi wire protocol 1.5.")
     records, excluded = [], Counter()
+    # Each ordinary prompt records the output length BEFORE its whole turn.
+    anchors = []
+    active = None
+    ended = None
+    clean_boundary = True
+    branch = "main"
+    branches = {branch}
+    switch = None
+    confirmation = None
     step = None
     blocks = []
     count = 1
@@ -30,9 +39,66 @@ def project(directory, sid):
         kind = row["type"]
         require(row.get("agentId", "main") == "main" or not kind.startswith("context."),
                 "Foreign agent context in main wire.")
-        if kind == "context.append_message":
+        if switch is not None:
+            require(kind == "context.undo", "Missing undo after branch switch.")
+        if confirmation is not None and kind != "context.undone":
+            require(not confirmation[2], "Incomplete undo switch triple.")
+            confirmation = None
+        if kind == "turn.prompt":
+            require(active is None and step is None, "Overlapping Kimi turns.")
+            tid = row.get("turnId")
+            require(type(tid) is int and tid >= 0, "Unsupported implicit turn ID.")
+            ordinary = (row.get("origin", {}).get("kind", "user") == "user" and
+                        row.get("trigger", "normal") == "normal" and bool(row.get("promptId")))
+            active = (tid, count, len(records), branch)
+            prompt_id = row.get("promptId")
+            if clean_boundary and ordinary:
+                anchors.append(active)
+            else:
+                anchors.clear()
+            clean_boundary = clean_boundary and ordinary
+        elif kind == "turn.ended":
+            require(active and row.get("turnId") == active[0] and step is None, "Unmatched Kimi turn end.")
+            ended = count
+            active = None
+            clean_boundary = True
+        elif kind in ("turn.steer", "turn.cancel"):
+            raise ValueError("Steered or cancelled Kimi timelines require separate replay.")
+        elif kind == "agent.switched":
+            require(row.get("reason") == "undo" and row.get("agentId") == "main" and
+                    row.get("legacyUndoLine") == count + 1 and isinstance(row.get("branch"), str)
+                    and row["branch"] not in branches, "Unsupported Kimi branch switch.")
+            switch = row
+        elif kind == "context.undo":
+            n = row.get("count")
+            require(type(n) is int and 0 < n <= len(anchors) and active is None and step is None
+                    and clean_boundary, "Undo exceeds verified completed turns or compaction boundary.")
+            tid, line, before, owner = anchors[-n]
+            if switch is not None:
+                require(switch["turns"] == n and switch["base"] == {"branch": owner, "line": line - 1},
+                        "Undo branch base disagrees with prompt anchor.")
+                branch = switch["branch"]
+                branches.add(branch)
+            confirmation = (n, tid, switch is not None)
+            switch = None
+            excluded["undoneVisibleMessages"] += len(records) - before
+            excluded[kind] += 1
+            del records[before:]
+            del anchors[-n:]
+            ended = count
+        elif kind == "context.undone":
+            require(confirmation and row.get("turns", confirmation[0]) == confirmation[0] and
+                    row.get("fromTurnId", confirmation[1]) == confirmation[1], "Conflicting undo notification.")
+            confirmation = None
+            excluded[kind] += 1
+        elif kind == "context.append_message":
+            if active is None:
+                clean_boundary = False
+                anchors.clear()
             msg = row["message"]
             if msg["role"] == "user" and msg["origin"]["kind"] == "user":
+                if active and clean_boundary:
+                    require(msg.get("id") == prompt_id, "Prompt and user message IDs disagree.")
                 require(step is None, "Interleaved user prompt in open step.")
                 add_record(records, count, msg["id"], "user", msg["content"], excluded, NON_TEXT)
             else:
@@ -44,26 +110,47 @@ def project(directory, sid):
                             f"Unsupported prompt origin: {origin}")
                 excluded[kind] += 1
         elif kind == "context.append_loop_event":
+            if active is None:
+                clean_boundary = False
+                anchors.clear()
             event = row["event"]
+            if active and "turnId" in event:
+                require(str(event["turnId"]) == str(active[0]), "Loop event belongs to a different turn.")
             op = event["type"]
             if op == "step.begin":
                 require(step is None and event["uuid"], "Overlapping steps.")
                 step, blocks = event["uuid"], []
             elif op == "content.part":
                 require(step is not None and step == event["stepUuid"], "Detached content part.")
-                blocks.append(event["part"])
+                part = event["part"]
+                require(part["type"] in NON_TEXT or (part["type"] == "text" and isinstance(part["text"], str)),
+                        "Unsupported Kimi content part.")
+                blocks.append(part)
             elif op == "step.end":
                 require(step is not None and step == event["uuid"], "Mismatched step end.")
                 add_record(records, count, step, "assistant", blocks, excluded, NON_TEXT)
                 step = None
             else:
                 require(op in ("tool.call", "tool.result"), f"Unsupported Kimi loop event: {op}")
+                if op == "tool.call":
+                    require(step is not None and step == event["stepUuid"], "Detached Kimi tool call.")
                 excluded[op] += 1
         else:
+            if kind == "context.apply_compaction":
+                anchors.clear()
             require(kind != "metadata" and (not kind.startswith("context.") or
                     kind == "context.apply_compaction"), f"Unsupported Kimi history change: {kind}")
             excluded[kind] += 1
-    require(step is None, "Incomplete assistant step. Retry after the step closes.")
+    require(switch is None and not (confirmation and confirmation[2]), "Incomplete undo switch triple.")
+    if active is not None:
+        require(ended and clean_boundary and anchors and anchors[-1] == active,
+                "Cannot prove the completed Kimi history prefix.")
+        excluded["activeTurnFirstWireLine"] = active[1]
+        excluded["completedPrefixThroughWireLine"] = active[1] - 1
+        excluded["activeTurnWireLines"] = count - active[1] + 1
+        del records[active[2]:]
+    else:
+        require(step is None and (ended is None or clean_boundary), "Incomplete or detached Kimi turn.")
     return snapshot("Kimi Code", sid, "wire 1.5", count, excluded, records)
 
 
