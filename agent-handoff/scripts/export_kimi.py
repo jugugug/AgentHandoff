@@ -25,6 +25,11 @@ def project(directory, sid):
     records, excluded = [], Counter()
     # Each ordinary prompt records the output length BEFORE its whole turn.
     anchors = []
+    pending_owner = None
+    unframed_loop = False
+    pending_user = False
+    trailing_injection = None
+    user_seen = False
     active = None
     ended = None
     clean_boundary = True
@@ -39,19 +44,34 @@ def project(directory, sid):
         kind = row["type"]
         require(row.get("agentId", "main") == "main" or not kind.startswith("context."),
                 "Foreign agent context in main wire.")
+        if pending_owner is not None and (kind.startswith(("context.", "turn.", "agent.")) and
+                                          kind not in ("context.append_message", "turn.prompt")):
+            # Older unframed wires start directly with a user message and a loop step.
+            require(ended is None and kind == "context.append_loop_event" and
+                    row["event"]["type"] == "step.begin" and pending_user, "Unclaimed Kimi prompt messages.")
+            pending_owner = None
         if switch is not None:
             require(kind == "context.undo", "Missing undo after branch switch.")
         if confirmation is not None and kind != "context.undone":
             require(not confirmation[2], "Incomplete undo switch triple.")
             confirmation = None
         if kind == "turn.prompt":
+            require(not unframed_loop, "Unframed Kimi loop before numbered prompt.")
             require(active is None and step is None, "Overlapping Kimi turns.")
             tid = row.get("turnId")
             require(type(tid) is int and tid >= 0, "Unsupported implicit turn ID.")
             ordinary = (row.get("origin", {}).get("kind", "user") == "user" and
                         row.get("trigger", "normal") == "normal" and bool(row.get("promptId")))
-            active = (tid, count, len(records), branch)
             prompt_id = row.get("promptId")
+            user_seen = pending_owner is not None and pending_user
+            start, before = count, len(records)
+            wire_start = count
+            if pending_owner is not None:
+                owner, start, before = pending_owner
+                require(ordinary and owner == prompt_id, "Pre-prompt message ownership mismatch.")
+                wire_start = trailing_injection or start
+                pending_owner = None
+            active = (tid, start, before, branch, wire_start)
             if clean_boundary and ordinary:
                 anchors.append(active)
             else:
@@ -59,6 +79,7 @@ def project(directory, sid):
             clean_boundary = clean_boundary and ordinary
         elif kind == "turn.ended":
             require(active and row.get("turnId") == active[0] and step is None, "Unmatched Kimi turn end.")
+            require(not clean_boundary or user_seen, "Completed prompt has no matching user message.")
             ended = count
             active = None
             clean_boundary = True
@@ -73,9 +94,9 @@ def project(directory, sid):
             n = row.get("count")
             require(type(n) is int and 0 < n <= len(anchors) and active is None and step is None
                     and clean_boundary, "Undo exceeds verified completed turns or compaction boundary.")
-            tid, line, before, owner = anchors[-n]
+            tid, _, before, owner, wire_start = anchors[-n]
             if switch is not None:
-                require(switch["turns"] == n and switch["base"] == {"branch": owner, "line": line - 1},
+                require(switch["turns"] == n and switch["base"] == {"branch": owner, "line": wire_start - 1},
                         "Undo branch base disagrees with prompt anchor.")
                 branch = switch["branch"]
                 branches.add(branch)
@@ -92,13 +113,36 @@ def project(directory, sid):
             confirmation = None
             excluded[kind] += 1
         elif kind == "context.append_message":
-            if active is None:
-                clean_boundary = False
-                anchors.clear()
             msg = row["message"]
+            origin = msg.get("origin", {})
+            human = msg["role"] == "user" and origin.get("kind") == "user"
+            owner = origin.get("ownerPromptId") if origin.get("kind") == "injection" else None
+            if human:
+                owner = msg.get("id")
+            if active is None:
+                if owner is not None:
+                    require(isinstance(owner, str) and owner and step is None, "Invalid pre-prompt owner.")
+                    if pending_owner is None:
+                        pending_owner = (owner, count, len(records))
+                        pending_user = False
+                        trailing_injection = None
+                    require(owner == pending_owner[0] and not (human and pending_user),
+                            "Conflicting pre-prompt messages.")
+                    # Upstream stops its backward scan before a user preceding owned injections.
+                    # Verify that physical edge separately from the visible turn start.
+                    if pending_user and not human and trailing_injection is None:
+                        trailing_injection = count
+                    pending_user |= human
+                else:
+                    require(pending_owner is None, "Unowned message inside Kimi prompt prelude.")
+                    clean_boundary = False
+                    anchors.clear()
+            elif clean_boundary and owner is not None:
+                require(owner == prompt_id, "Prompt and message owner disagree.")
             if msg["role"] == "user" and msg["origin"]["kind"] == "user":
                 if active and clean_boundary:
-                    require(msg.get("id") == prompt_id, "Prompt and user message IDs disagree.")
+                    require(not user_seen and msg.get("id") == prompt_id, "Prompt and user message IDs disagree.")
+                    user_seen = True
                 require(step is None, "Interleaved user prompt in open step.")
                 add_record(records, count, msg["id"], "user", msg["content"], excluded, NON_TEXT)
             else:
@@ -111,6 +155,7 @@ def project(directory, sid):
                 excluded[kind] += 1
         elif kind == "context.append_loop_event":
             if active is None:
+                unframed_loop = True
                 clean_boundary = False
                 anchors.clear()
             event = row["event"]
@@ -118,6 +163,7 @@ def project(directory, sid):
                 require(str(event["turnId"]) == str(active[0]), "Loop event belongs to a different turn.")
             op = event["type"]
             if op == "step.begin":
+                require(not active or not clean_boundary or user_seen, "Kimi step precedes its user message.")
                 require(step is None and event["uuid"], "Overlapping steps.")
                 step, blocks = event["uuid"], []
             elif op == "content.part":
@@ -141,6 +187,7 @@ def project(directory, sid):
             require(kind != "metadata" and (not kind.startswith("context.") or
                     kind == "context.apply_compaction"), f"Unsupported Kimi history change: {kind}")
             excluded[kind] += 1
+    require(pending_owner is None, "Incomplete Kimi prompt prelude.")
     require(switch is None and not (confirmation and confirmation[2]), "Incomplete undo switch triple.")
     if active is not None:
         require(ended and clean_boundary and anchors and anchors[-1] == active,

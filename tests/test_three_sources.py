@@ -158,6 +158,29 @@ class Formats(unittest.TestCase):
                 self.assertEqual(result["excluded"].get("activeTurnWireLines", 0), len(tail))
                 self.assertEqual(result["sourceTurnCount"], len(events) + 1)
                 self.assertEqual(wire.read_bytes(), original)
+        prompt, user, *steps = turn(1, "discard")
+        injection = {"type": "context.append_message", "message": {"role": "user", "content": [block("private")],
+                     "origin": {"kind": "injection", "ownerPromptId": "p1"}}}
+        retained = [("user", ["repeat"]), ("assistant", ["keep"])]
+        for prelude, physical_offset in (([user], 0), ([user, injection], 1), ([injection, user], 0)):
+            previous = keep + prelude + [prompt] + steps
+            edge = dict(switch, turns=1, legacyUndoLine=len(previous) + 3,
+                        base={"branch": "main", "line": len(keep) + 1 + physical_offset})
+            for events, expected in ((previous + [edge, dict(undo, count=1), notice] + turn(2, "new"),
+                                      retained + [("user", ["repeat"]), ("assistant", ["new"])]),
+                                     (keep + prelude + [prompt] + steps[:1], retained)):
+                original = header + lines(events)
+                wire.write_bytes(original)
+                pipeline(self.root, self.env, "kimi", ["--home", self.root, "--session-id", SID], expected)
+                if expected == retained:
+                    self.assertEqual(kimi.project(folder, SID)["excluded"]["activeTurnFirstWireLine"], len(keep) + 2)
+                self.assertEqual(wire.read_bytes(), original)
+        for tail in ([user], [user, dict(prompt, promptId="wrong")], [user, user, prompt],
+                     [injection, prompt, steps[-1]], [user, injection, prompt, user],
+                     [user, {"type": "context.apply_compaction"}, prompt]):
+            wire.write_bytes(header + lines(keep + tail))
+            with self.assertRaises(ExportError):
+                kimi.project(folder, SID)
         # Appending the real end changes the next capture, never the prior frozen bytes.
         original = header + lines(keep + active)
         wire.write_bytes(original)
