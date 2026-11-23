@@ -1,9 +1,11 @@
 ---
 name: agent-handoff
-description: Export a selected Codex, Claude Code, OpenCode, Gemini CLI, Kimi Code, MiMo Code or DeepSeek Harness conversation as a portable continuation skill with a summary, index and verified original role text.
+description: Export a selected Codex, Claude Code, OpenCode, Gemini CLI, Kimi Code, MiMo Code or DeepSeek Harness conversation as a structured PRD on request or a portable continuation skill with a summary, index and verified original role text.
 ---
 
 # AgentHandoff
+
+For an explicit PRD or developer requirements export, follow [Structured PRD Export](prd-export.md) alongside the capture and finalize steps below. Default exports use Context Handoff.
 
 Use the source identified by the current host, or the user's explicitly selected export file. An installed CLI, a directory name or the newest session does not establish identity. If the source or session is ambiguous, ask for the missing ID or export. Never reconstruct history from model memory.
 
