@@ -4,8 +4,10 @@ from tempfile import TemporaryDirectory
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent-handoff/scripts"))
+import navigation
 from export_prd import export
 from generator import ExportError, build, json_bytes, read_json, verify
 from snapshot import snapshot, message_record, text_part
@@ -19,7 +21,7 @@ class PrdTests(unittest.TestCase):
         discussion = [("user", "Charge for downloads."), ("assistant", "Add premium search and use SQL."),
                       ("user", "Maybe later."), ("user", "修订：Actually make downloads free."),
                       ("user", "Keep offline copies."), ("user", "Delete all cached copies.")]
-        discussion += [("user", "Other project: billing analytics.")] * 100
+        discussion += [("user", f"Billing analytics run {n}: p95 latency {125 + n} ms.") for n in range(100)]
         records = [message_record(i, str(i), role, [text_part(1, text)])
                    for i, (role, text) in enumerate(discussion, 1)]
         self.args = Namespace(snapshot=root / "source.json", metadata=root / "metadata.json",
@@ -46,6 +48,109 @@ class PrdTests(unittest.TestCase):
     def produce(self):
         self.args.decisions.write_bytes(json_bytes(self.data))
         return Path(export(self.args)["prd"])
+
+    def enriched_metadata(self):
+        old, new, proposal = self.data["decisions"][:3]
+        facts = [dict(id=f"F-{i}", state=d["state"], text=d["text"], evidence=d["evidence"],
+                      supersedes=["F-1"] if i == 2 else [])
+                 for i, d in enumerate([old, new, proposal], 1)]
+        meta = read_json(self.args.metadata)
+        meta.update(indexFormat=2, topics=[
+            dict(title="Download pricing", files=["001.md", "004.md"], facts=facts[:2]),
+            dict(title="Search architecture", files=["002.md", "003.md"], facts=facts[2:]),
+            dict(title="Product revisions", files=["003.md", "004.md"], facts=[])])
+        return meta
+
+    def test_enriched_navigation_and_prd(self):
+        meta = self.enriched_metadata()
+        legacy = self.args.skill_dir
+        turns = [f"{n + 7:03}.md" for n in range(100)]
+        endpoints = [
+            dict(file=turns[n], messageId=str(n + 7), itemPosition=1, partPosition=1, role="user",
+                 start=0, quote=f"Billing analytics run {n}: p95 latency {125 + n} ms.", relation="context")
+            for n in (0, 99)]
+        meta["topics"].append(dict(title="Billing latency series", files=turns, facts=[
+            dict(id="F-4", state="observed", text="Across runs 0–99, p95 rose from 125 to 224 ms.",
+                 supersedes=[], evidence=endpoints)]))
+        self.args.metadata.write_bytes(json_bytes(meta))
+        root = Path(build(self.args)["skillDir"])
+        self.args.skill_dir = root
+        result = verify(root, self.args.snapshot)
+        index_bytes = sum((root / name).stat().st_size for name in
+                          ["references/index.md", *result["navigationFiles"]])
+        self.assertEqual(result["indexStats"], dict(topics=4, facts=4, shards=1, indexBytes=index_bytes))
+        for name in result["conversationFiles"]:
+            self.assertEqual((legacy / name).read_bytes(), (root / name).read_bytes())
+        pricing = read_json(root / result["navigationFiles"][0])[0]
+        self.assertEqual(pricing["files"], ["001.md", "004.md"])
+        self.assertEqual(pricing["facts"][1]["supersedes"], ["F-1"])
+        draft = self.produce().parent
+        self.args.approved_draft = draft
+        approved = self.produce().parent
+        self.assertEqual(verify(approved)["reviewStatus"], "Approved")
+        (root / result["navigationFiles"][0]).unlink()
+        with self.assertRaises((ValueError, OSError)):
+            verify(root)
+
+    def test_navigation_constraints(self):
+        manifest = read_json(self.args.skill_dir / "references/integrity.json")
+        cases = [
+            ("duplicate ID", "old", {"id": "F-3"}, "duplicate fact ID"),
+            ("unknown target", "new", {"supersedes": ["F-99"]}, "reference a superseded"),
+            ("target still active", "old", {"state": "observed"}, "reference a superseded"),
+            ("unknown turn", "topic", {"files": ["001.md", "0999.md"]}, "topic turn references"),
+            ("evidence outside topic", "topic", {"files": ["001.md"]}, "outside topic"),
+        ]
+        for label, target, change, error in cases:
+            topics = self.enriched_metadata()["topics"]
+            topic = topics[0]
+            old, new = topic["facts"]
+            {"old": old, "new": new, "topic": topic}[target].update(change)
+            with self.subTest(label=label), self.assertRaisesRegex(ValueError, error):
+                navigation.package(topics, manifest, self.args.skill_dir)
+
+        for cycle in (False, True):
+            topics = self.enriched_metadata()["topics"]
+            old, new = topics[0]["facts"]
+            old["supersedes"] = [new["id"]]
+            new.update(state="superseded", supersedes=[old["id"]] if cycle else [])
+            with self.subTest(cycle=cycle), self.assertRaisesRegex(ValueError, "source order"):
+                navigation.package(topics, manifest, self.args.skill_dir)
+
+    def test_navigation_shard_and_directory_integrity(self):
+        meta = self.enriched_metadata()
+        self.args.metadata.write_bytes(json_bytes(meta))
+        with patch.object(navigation, "LIMIT", 512):
+            root = Path(build(self.args)["skillDir"])
+            result = verify(root)
+            self.assertGreater(result["indexStats"]["shards"], 1)
+            shard = root / result["navigationFiles"][0]
+            group = read_json(shard)
+            group[0]["facts"][0]["text"] = "Edited decision"
+            for path, changed in [(shard, json_bytes(group)), (root / navigation.ENTRY, b"# Wrong directory\n")]:
+                original = path.read_bytes()
+                path.write_bytes(changed)
+                with self.subTest(path=path.name), self.assertRaisesRegex(ValueError, "directory"):
+                    verify(root)
+                path.write_bytes(original)
+
+    def test_empty_navigation(self):
+        meta = self.enriched_metadata()
+        for topics in ([], [meta["topics"][2]]):
+            meta["topics"] = topics
+            self.args.metadata.write_bytes(json_bytes(meta))
+            stats = verify(build(self.args)["skillDir"])["indexStats"]
+            self.assertEqual((stats["topics"], stats["facts"], stats["shards"]),
+                             (len(topics), 0, len(topics)))
+
+    def test_bad_fact_anchors(self):
+        for field, value in [("file", "999.md"), ("messageId", "missing"), ("role", "assistant"),
+                             ("start", 1), ("quote", "30 seconds")]:
+            meta = self.enriched_metadata()
+            meta["topics"][0]["facts"][1]["evidence"][0][field] = value
+            self.args.metadata.write_bytes(json_bytes(meta))
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                build(self.args)
 
     def test_resolution_review_and_isolation(self):
         prd = self.produce()

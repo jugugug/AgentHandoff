@@ -1,0 +1,38 @@
+{
+  "format": 1,
+  "threadId": "v1",
+  "capturedAt": "2026-09-21",
+  "source": "Codex App Server thread/read(includeTurns=true)",
+  "server": "v1 fixture",
+  "sourceSha256": "a3112af09688bb3961d12c9fdf0517298073d3f9e629a704e07b7898c9245695",
+  "sourceTurnCount": 1,
+  "excluded": {},
+  "turns": [
+    {
+      "file": "references/conversation/001.md",
+      "turnId": "t",
+      "sourcePosition": 1,
+      "sha256": "cc9d2eaad387ccb3665b8f6807d4d7deca527cd8c7736353e608aca1e215ef2d",
+      "spans": [
+        {
+          "messageId": "m",
+          "itemPosition": 1,
+          "role": "user",
+          "partPosition": 1,
+          "offset": 21,
+          "length": 25,
+          "sha256": "09501d15c1bdac996a5fff7b11b4b275f08b85a1141b9acf610c2131e649b617"
+        },
+        {
+          "messageId": "m",
+          "itemPosition": 1,
+          "role": "user",
+          "partPosition": 2,
+          "offset": 75,
+          "length": 25,
+          "sha256": "09501d15c1bdac996a5fff7b11b4b275f08b85a1141b9acf610c2131e649b617"
+        }
+      ]
+    }
+  ]
+}

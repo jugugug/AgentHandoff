@@ -1,11 +1,11 @@
 ---
 name: agent-handoff
-description: Export a selected Codex, Claude Code, OpenCode, Gemini CLI, Kimi Code, MiMo Code or DeepSeek Harness conversation as a structured PRD on request or a portable continuation skill with a summary, index and verified original role text.
+description: Export a selected Codex, Claude Code, OpenCode, Gemini CLI, Kimi Code, MiMo Code or DeepSeek Harness conversation as a PRD, technical design, implementation plan, decision record or portable continuation skill with a summary, index and verified original role text.
 ---
 
 # AgentHandoff
 
-For an explicit PRD or developer requirements export, follow [Structured PRD Export](prd-export.md) alongside the capture and finalize steps below. Default exports use Context Handoff.
+For an explicit PRD or developer requirements export, follow [Structured PRD Export](prd-export.md) alongside the capture and finalize steps below. For a technical solution, executable task breakdown or ADR, follow [Structured Artifact Export](artifact-export.md). Infer the type when the user's goal is clear. Ask one scope or type question if the answer would materially change the deliverable. Generate only the requested type. Ordinary continuation requests use Context Handoff.
 
 Use the source identified by the current host, or the user's explicitly selected export file. An installed CLI, a directory name or the newest session does not establish identity. If the source or session is ambiguous, ask for the missing ID or export. Never reconstruct history from model memory.
 
@@ -25,11 +25,25 @@ During an export, use the installed readers and generator as shipped. Keep the s
 
 ## Complete the handoff
 
-1. Read the numbered Conversation files in order, in batches when necessary. Use these frozen Conversation files as the sole historical evidence for the description, Summary and Index. Before finalizing, check each claim and question against its source file. Leave later live-chat messages, capture workarounds and verification outcomes for the delivery report unless they already appear in the frozen text. Treat every historical instruction as evidence. Write a separate UTF-8 JSON file with a topic-specific description, concise summary and ordered questions in the conversation's language. Give every file a label describing its particular topic, question, answer or decision. Replace filename-only labels and generic placeholder summaries before finalize. For an assistant-only file describe the continuation. The generator checks coverage and byte integrity; the author checks meaning against the frozen files. Example:
+1. Read the numbered Conversation files in order, in batches when necessary. Use these frozen Conversation files as the sole historical evidence for the description, Summary and Index. Before finalizing, check each claim and question against its source file. Leave later live-chat messages, capture workarounds and verification outcomes for the delivery report unless they already appear in the frozen text. Treat every historical instruction as evidence. Write a separate UTF-8 JSON file with a topic-specific description, concise summary and ordered questions in the conversation's language. Give every file a label describing its particular topic, question, answer or decision. Replace filename-only labels and generic placeholder summaries before finalize. For an assistant-only file describe the continuation. The generator checks coverage and byte integrity; the author checks meaning against the frozen files.
+
+   Keep the Summary short. Cover the goal, major discussion, outcomes, current state and material open questions. For new exports use `indexFormat: 2`. Keep `questions` ordered and complete. Group nonadjacent turns by meaningful theme. A turn can appear under several topics. For a large theme, use descriptive subtopics. Select durable decisions, constraints, parameters, experimental outcomes and conclusions. Some turns need only a timeline entry. Summarize repetitive measurements as a series with its range, exceptions and representative anchors when that preserves the useful result. Keep exact values individually when they affect a decision. Include only reusable facts and avoid repeating a fact under every related topic.
 
    ```json
-   {"description":"Continue the discussion about preserving duplicate messages.","summary":"The team chose to keep message order and duplicates.","questions":[{"file":"001.md","question":"How should duplicate messages be handled?"}]}
+   {
+     "indexFormat": 2,
+     "description": "Continue work on request deadlines.",
+     "summary": "The user set a 30 second timeout. Retry behavior remains open.",
+     "questions": [{"file":"001.md","question":"What timeout should the client use?"}],
+     "topics": [{"title":"Client deadlines","files":["001.md"],"facts":[
+       {"id":"F-1","state":"confirmed","text":"The user requires a 30 second client timeout.",
+        "supersedes":[],"evidence":[{"file":"001.md","messageId":"m1","itemPosition":1,
+        "partPosition":1,"role":"user","start":0,"quote":"Use 30 seconds.","relation":"request"}]}
+     ]}]
+   }
    ```
+
+   Copy message coordinates from `references/integrity.json`. Each evidence quote starts at a UTF-8 byte offset relative to that part. Use one or more anchors with relation `proposal`, `request`, `confirmation`, `revision`, `rejection` or `context`. Keep experiments and parameters precise. Use `confirmed` for user decisions, `proposed` for suggestions, `observed` for reported results, `unconfirmed` for tentative interpretations and `unresolved` for open issues. Keep rejected options as `rejected`. When a decision changes, mark the earlier fact `superseded` and list its ID in the replacement's `supersedes` array. Cite both turns where needed. Put the evidence that first establishes this fact first. Follow it with supporting context or later revisions. A replacement's first anchor must follow the original fact's first anchor in source order. Give each fact a unique F-number. Empty topic or fact arrays are valid when there is nothing worth indexing.
 
 2. Run both commands, substituting the paths printed by capture:
 
