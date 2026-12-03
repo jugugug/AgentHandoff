@@ -17,6 +17,15 @@ def run(script, *args, env=None):
 
 
 class CompatibilityTests(unittest.TestCase):
+    def test_fixed_v1_package(self):
+        # Frozen output of the published BASELINE builder, including duplicate parts.
+        fixture = Path(__file__).parent / "fixtures/v1"
+        root = fixture / "agent-handoff-d9b11058782b"
+        for args in ([], ["--snapshot", fixture / "source.json"]):
+            result = run(SCRIPTS / "generator.py", "verify", "--skill-dir", root, *args)
+            self.assertTrue(result["complete"])
+            self.assertEqual((result["turns"], result["textParts"]), (1, 2))
+
     @unittest.skipUnless(shutil.which("git"), "Requires the published v1 Git revision")
     def test_v1_package_with_v2_verifier(self):
         old = subprocess.run(["git", "show", BASELINE + ":agent-handoff/scripts/export_codex_conversation.py"],

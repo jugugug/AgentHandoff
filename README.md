@@ -2,7 +2,13 @@
 
 **Carry everything. Read only what you need.**
 
-AgentHandoff is a portable Skill for moving work between coding agents. Export a conversation when another agent needs the history behind a decision. Export a structured product requirements document (PRD) when a developer needs to know what to build and how to check it. Both outputs link back to the captured conversation.
+AgentHandoff is a portable Skill for moving work between coding agents. Export a conversation when another agent needs the history behind a decision. Export a scoped structured artifact when a reader needs requirements, an engineering design, an ordered plan or the reasoning behind a decision. Every package carries the original captured conversation.
+
+## Versions
+
+This branch prepares **v0.3.0**, covering retrieval and four structured artifact types. The published stable version at the time of this proposal is **v0.2.0**. The original **v0.1.0** snapshot contains the Codex-only handoff. See the [changelog](CHANGELOG.md) for the verified history.
+
+Use `main` for stable development, `feat/*` for features and `release/*` for release preparation. Tags identify historical snapshots. GitHub Releases carry publication notes and downloads.
 
 ## Install and use
 
@@ -23,10 +29,18 @@ The Skill identifies the session from a trusted host ID, an explicit ID, or a se
 A handoff preserves the reasoning behind the work as it appeared in visible messages. Three layers let the recipient choose how much to read:
 
 1. **Summary** in `SKILL.md` introduces the topic, decisions and current state.
-2. **Index** in `references/index.md` maps questions to numbered conversation files.
+2. **Index** offers three views. The timeline in `references/index.md` covers every turn in order. The topic directory in `references/topics.md` groups related turns, including nonadjacent ones. Its linked JSON records hold the fact index with decision states, replacement IDs and exact message-part anchors.
 3. **Conversation** in `references/conversation/` contains captured user and assistant text in source order. The generator copies the text and records its UTF-8 byte spans in `references/integrity.json`.
 
 The recipient starts with the Summary and opens the original exchange when a detail matters. Existing format-1 snapshots and the original Codex capture, build, finalize and verify commands remain supported.
+
+### Retrieval in v0.3.0 Phase 1
+
+The recipient can choose a topic, scan the timeline or search the original text directly. For a precise value, inspect the cited message. For a historical decision, search its fact ID for subsequent replacements and check later turns. Widen the search when evidence is incomplete. The host model supplies semantic labels and uses its ordinary file tools, so retrieval adds no embedding model, service or API key.
+
+New source metadata sets `indexFormat` to 2. Metadata without a version retains timeline-only generation and existing packages verify in place. The snapshot, conversation byte layout and PRD formats are unchanged. Topics share a JSON file until their combined serialized records exceed an 8 KiB target. A single topic stays together and may exceed the target. The target applies per shard. Build, finalize and verify report format-2 `indexStats` with topic, fact and shard counts and the total bytes of the timeline, topic directory and JSON shards. Additional indexes cost authoring time and package space. Verification checks anchors, replacement references, shard checksums and timeline coverage. The author and recipient must still judge meaning against original messages.
+
+Design references include [Anthropic on just-in-time context retrieval](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents), [PageIndex on reasoning over structured navigation](https://github.com/VectifyAI/PageIndex) and [LongMemEval on factual keys and knowledge updates](https://arxiv.org/abs/2410.10813). Real-host retrieval quality and token costs have not been benchmarked for this release.
 
 ## Structured PRD Export
 
@@ -37,6 +51,19 @@ A PRD covers one requested topic. Its six sections describe the overview, scope,
 - **Draft and Approved.** Export a Draft, review the quotes and acceptance criteria, then explicitly approve that exact draft to create a separate Approved package. Changes to the extraction require another review. The status records the caller's assertion of approval.
 
 PRD Export has been tested in a real OpenCode workflow. Semantic quality depends on the host model and reviewer: a genuine quotation can still be interpreted incorrectly. [PRD workflow and extraction format](agent-handoff/prd-export.md)
+
+## Structured engineering artifacts
+
+| Ask the source agent | Deliverable |
+|---|---|
+| “Generate a PRD for offline reading.” | Product scope, confirmed requirements and acceptance criteria |
+| “Generate a technical design for offline storage.” | Architecture, components, data flow, constraints and design gaps |
+| “Create an implementation plan for offline sync.” | Tasks, dependencies, parallel-ready groups and verification steps |
+| “Extract the decision about local encryption as an ADR.” | Options, rationale, historical status and explicit replacement links |
+
+A verified handoff and its frozen snapshot can supply several separate artifacts. The host reads the relevant originals and authors the extraction. The local exporter checks the anchors and renders a separate Draft. Design statements, tasks and ADR context distinguish source-grounded, user-confirmed, derived and proposed information. Approval applies to the document. Historical decisions retain their own states.
+
+Each engineering package contains one Markdown document and a versioned extraction in `references/artifact.json`. Verify it with `python scripts/export_artifact.py verify --skill-dir "<folder>"`. The original Context Handoff and PRD commands and format-2 PRD files remain supported. A plan conveys instructions for a future authorized task. Semantic quality and the completeness of the captured discussion still require review. [Extraction schemas and review workflow](agent-handoff/artifact-export.md)
 
 ## Supported harnesses
 

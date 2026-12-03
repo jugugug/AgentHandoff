@@ -1,30 +1,16 @@
 """PRD format 2. Call after verifying the conversation manifest and its files."""
 from datetime import datetime
 import hashlib
-import html
 import json
 from pathlib import Path
 import re
 
 
-def require(condition, message):
-    if not condition:
-        raise ValueError(message)
+from artifact_evidence import evidence_offset, items, line, require
 
 
 FIELDS = {"sourceSha256", "title", "topic", "overview", "outOfScope", "constraints", "questions", "decisions"}
 STATES = {"confirmed", "proposed", "unresolved", "rejected", "superseded"}
-
-
-def line(value):
-    require(isinstance(value, str) and value.strip() and value.splitlines() == [value],
-            "Expected nonempty single-line text.")
-    return re.sub(r"([\\`*_\[\]<>#!|~])", r"\\\1", html.escape(value, quote=False))
-
-
-def items(values):
-    require(isinstance(values, list), "Expected an array.")
-    return [line(value) for value in values]
 
 
 def render(data, manifest, status, generated, root):
@@ -47,27 +33,9 @@ def render(data, manifest, status, generated, root):
         labels = []
         user_decision = False
         for ref in refs:
-            require(isinstance(ref, dict) and set(ref) == {"file", "messageId", "itemPosition", "partPosition",
-                    "role", "start", "quote", "relation"}, "Invalid evidence fields.")
+            offset = evidence_offset(ref, files, root, cache)
             filename = ref["file"]
-            require(isinstance(filename, str) and filename in files, "Unknown evidence file.")
-            require(isinstance(ref["quote"], str) and ref["quote"].strip(), "Empty evidence quote.")
-            require(all(type(ref[k]) is int for k in ("itemPosition", "partPosition", "start")) and
-                    ref["start"] >= 0, "Invalid evidence coordinates.")
-            require(ref["relation"] in {"proposal", "request", "confirmation", "revision", "rejection", "context"},
-                    "Unknown evidence relation.")
             turn = files[filename]
-            spans = [span for span in turn["spans"] if all(span[k] == ref[k] for k in
-                     ("messageId", "itemPosition", "partPosition", "role"))]
-            require(len(spans) == 1, "Evidence must identify one exact role and message part.")
-            span = spans[0]
-            quote = ref["quote"].encode("utf8")
-            start = ref["start"]
-            require(start + len(quote) <= span["length"], "Evidence extends beyond its part.")
-            if filename not in cache:
-                cache[filename] = (root / turn["file"]).read_bytes()
-            offset = span["offset"] + start
-            require(cache[filename][offset:offset + len(quote)] == quote, "Evidence quote differs from source.")
             user_decision |= ref["role"] == "user" and ref["relation"] in {"request", "confirmation", "revision"}
             labels.append(f"[{filename} · {ref['role']} · byte {offset}]({turn['file']})")
         links = " ".join(labels)

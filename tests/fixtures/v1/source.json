@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "source": "Codex App Server thread/read(includeTurns=true)",
+  "server": "v1 fixture",
+  "threadId": "v1",
+  "sourceTurnCount": 1,
+  "capturedAt": "2026-09-21",
+  "excluded": {},
+  "turns": [
+    {
+      "id": "t",
+      "sourcePosition": 1,
+      "messages": [
+        {
+          "id": "m",
+          "itemPosition": 1,
+          "role": "user",
+          "parts": [
+            {
+              "position": 1,
+              "text": "Preserve duplicate parts."
+            },
+            {
+              "position": 2,
+              "text": "Preserve duplicate parts."
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
